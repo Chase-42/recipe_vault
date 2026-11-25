@@ -5,8 +5,8 @@ import { ValidationError } from "../errors";
 
 function throwValidationError(error: unknown, prefix: string): never {
   if (error instanceof z.ZodError) {
-    const message = error.errors
-      .map((e) => `${e.path.join(".")}: ${e.message}`)
+    const message = error.issues
+      .map((e: z.ZodIssue) => `${e.path.join(".")}: ${e.message}`)
       .join(", ");
     throw new ValidationError(`${prefix}: ${message}`);
   }
