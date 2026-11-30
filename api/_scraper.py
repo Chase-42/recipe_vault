@@ -189,10 +189,18 @@ def _fetch_with_browser(url: str) -> str:
     Used when curl_cffi is blocked or gets a JS-rendered shell with no recipe schema.
     Timeout budget: 15s, within the caller's 25s budget after the 8s curl_cffi attempt.
     """
-    from patchright.sync_api import sync_playwright
+    try:
+        from patchright.sync_api import sync_playwright
+    except ImportError:
+        raise RuntimeError("Browser unavailable")
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+        try:
+            browser = p.chromium.launch(headless=True)
+        except Exception as e:
+            if "Executable" in str(e):
+                raise RuntimeError("Browser unavailable")
+            raise
         try:
             context = browser.new_context(
                 user_agent=BROWSER_HEADERS['User-Agent'],
@@ -241,13 +249,20 @@ def fetch_html(url: str) -> str:
     response = cffi_requests.get(
         url,
         headers=BROWSER_HEADERS,
-        impersonate="chrome124",
+        impersonate="chrome136",
         timeout=8,
     )
 
     if response.status_code in (403, 402):
         logger.info(f"curl_cffi blocked ({response.status_code}), retrying with browser: {url}")
-        return _fetch_with_browser(url)
+        try:
+            return _fetch_with_browser(url)
+        except AccessBlockedError:
+            raise
+        except RuntimeError as e:
+            if "Browser unavailable" in str(e):
+                raise AccessBlockedError(url, response.status_code)
+            raise
 
     if not response.ok:
         response.raise_for_status()
