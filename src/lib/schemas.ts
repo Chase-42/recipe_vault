@@ -87,6 +87,8 @@ const updatedRecipe = recipe.pick({
   ingredients: true,
   imageUrl: true,
   favorite: true,
+  categories: true,
+  tags: true,
 });
 
 const createRecipeRequest = z.object({

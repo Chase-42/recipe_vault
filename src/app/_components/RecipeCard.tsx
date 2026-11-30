@@ -182,7 +182,11 @@ function RecipeCard({
         isNavigating && "scale-[0.97] opacity-70"
       )}
       onPointerEnter={handlePointerEnter}
-      onTouchStart={() => {}}
+      onTouchStart={
+        // empty handler enables CSS :hover on iOS Safari for non-link elements
+        // eslint-disable-next-line @typescript-eslint/no-empty-function
+        () => {}
+      }
     >
       <svg
         className="absolute inset-[1px] h-[calc(100%-2px)] w-[calc(100%-2px)] pointer-events-none"

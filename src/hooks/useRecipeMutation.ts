@@ -44,69 +44,55 @@ export function useRecipeMutation(
   const queryClient = useQueryClient();
   const router = useRouter();
 
-  // For create mutations, use the standardized optimistic updates helper
-  if (type === "create") {
-    const createOptimisticHelpers = createOptimisticMutation<
-      PaginatedRecipes,
-      CreateRecipeInput,
-      Error,
-      { previousRecipes?: PaginatedRecipes }
-    >(queryClient, {
-      multiQuery: {
-        queryKey: recipesKey(),
-        updater: (
-          old: PaginatedRecipes | undefined,
-          variables: CreateRecipeInput
-        ): PaginatedRecipes | undefined => {
-          if (!old?.recipes) return old;
-          const newRecipe: Recipe = {
-            id: -1,
-            ...variables,
-            blurDataUrl: "",
-            createdAt: new Date().toISOString(),
-          };
-          return {
-            ...old,
-            recipes: [newRecipe, ...old.recipes],
-            pagination: {
-              ...old.pagination,
-              total: old.pagination.total + 1,
-            },
-          };
-        },
+  const createOptimisticHelpers = createOptimisticMutation<
+    PaginatedRecipes,
+    CreateRecipeInput,
+    Error,
+    { previousRecipes?: PaginatedRecipes }
+  >(queryClient, {
+    multiQuery: {
+      queryKey: recipesKey(),
+      updater: (
+        old: PaginatedRecipes | undefined,
+        variables: CreateRecipeInput
+      ): PaginatedRecipes | undefined => {
+        if (!old?.recipes) return old;
+        const newRecipe: Recipe = {
+          id: -1,
+          ...variables,
+          blurDataUrl: "",
+          createdAt: new Date().toISOString(),
+        };
+        return {
+          ...old,
+          recipes: [newRecipe, ...old.recipes],
+          pagination: {
+            ...old.pagination,
+            total: old.pagination.total + 1,
+          },
+        };
       },
-      invalidateQueries: [recipesKey()],
-    });
+    },
+    invalidateQueries: [recipesKey()],
+  });
 
-    return useMutation<Recipe, Error, CreateRecipeInput, { previousRecipes?: PaginatedRecipes }>({
-      mutationFn: async (data: CreateRecipeInput) => {
-        return await createRecipe(data);
-      },
-      onMutate: createOptimisticHelpers.onMutate,
-      onError: createOptimisticHelpers.onError,
-      onSettled: async (data, error, variables, context) => {
-        // The helper's onSettled expects PaginatedRecipes but we have Recipe
-        // We'll just invalidate queries ourselves
-        await queryClient.invalidateQueries({ queryKey: recipesKey() });
-      },
-      onSuccess: (data) => {
-        toast("Recipe created successfully!");
-        if (!options?.disableNavigation && options?.onSuccessNavigate) {
-          options.onSuccessNavigate();
-        }
-      },
-    }) as UseMutationResult<
-      Recipe,
-      Error,
-      CreateRecipeInput,
-      { previousRecipes?: PaginatedRecipes }
-    >;
-  }
+  const createMutation = useMutation<Recipe, Error, CreateRecipeInput, { previousRecipes?: PaginatedRecipes }>({
+    mutationFn: async (data: CreateRecipeInput) => {
+      return await createRecipe(data);
+    },
+    onMutate: createOptimisticHelpers.onMutate,
+    onError: createOptimisticHelpers.onError,
+    onSettled: async (_data, _error, _variables, _context) => {
+      await queryClient.invalidateQueries({ queryKey: recipesKey() });
+    },
+    onSuccess: (_data) => {
+      toast("Recipe created successfully!");
+      if (!options?.disableNavigation && options?.onSuccessNavigate) {
+        options.onSuccessNavigate();
+      }
+    },
+  });
 
-  // For update mutations, we need to handle dynamic query keys manually
-  // but we can still use the helper for the recipes list update
-  // Note: We need to capture previousRecipes manually for rollback since helper
-  // only captures previousData for singleQuery, not multiQuery
   const updateOptimisticHelpers = createOptimisticMutation<
     PaginatedRecipes,
     UpdateRecipeInput & { id: number },
@@ -146,7 +132,7 @@ export function useRecipeMutation(
     },
   });
 
-  return useMutation<Recipe, Error, UpdateRecipeInput & { id: number }, { previousRecipes?: PaginatedRecipes; previousRecipe?: Recipe }>({
+  const updateMutation = useMutation<Recipe, Error, UpdateRecipeInput & { id: number }, { previousRecipes?: PaginatedRecipes; previousRecipe?: Recipe }>({
     mutationFn: async (data: UpdateRecipeInput & { id: number }) => {
       if (!data.id)
         throw new ValidationError("Recipe ID is required for update");
@@ -160,6 +146,9 @@ export function useRecipeMutation(
         instructions: updateFields.instructions ?? "",
         ingredients: updateFields.ingredients ?? "",
         imageUrl: updateFields.imageUrl ?? "",
+        categories: updateFields.categories,
+        tags: updateFields.tags,
+        link: updateFields.link,
       };
 
       return updateRecipe(updatedRecipe);
@@ -246,4 +235,14 @@ export function useRecipeMutation(
       }
     },
   });
+
+  if (type === "create") {
+    return createMutation as UseMutationResult<
+      Recipe,
+      Error,
+      CreateRecipeInput,
+      { previousRecipes?: PaginatedRecipes }
+    >;
+  }
+  return updateMutation;
 }

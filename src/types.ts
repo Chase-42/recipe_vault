@@ -81,6 +81,9 @@ export interface UpdatedRecipe {
   instructions: string;
   ingredients: string;
   imageUrl: string;
+  categories?: string[];
+  tags?: string[];
+  link?: string;
 }
 
 export interface RecipeSearchMatch {

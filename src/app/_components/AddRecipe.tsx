@@ -97,7 +97,7 @@ export default function AddRecipe({ onSuccess }: AddRecipeProps) {
       });
       const isBlocked =
         error instanceof RecipeError &&
-        (error as RecipeError).statusCode === 403;
+        error.statusCode === 403;
       if (isBlocked) {
         toast.error(
           "This website blocks automated imports. Try adding the recipe manually.",

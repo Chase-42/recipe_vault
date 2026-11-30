@@ -37,7 +37,7 @@ const processMultilineText = (str: string): string =>
 // Recipe validation schemas
 const createRecipeSchema = z.object({
   name: createSanitizedString(200, "Name"),
-  link: urlSchema,
+  link: z.union([z.literal(""), urlSchema]).default(""),
   imageUrl: urlSchema,
   ingredients: createSanitizedString(5000, "Ingredients").transform(
     processMultilineText

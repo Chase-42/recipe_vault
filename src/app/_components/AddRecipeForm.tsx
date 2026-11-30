@@ -99,7 +99,7 @@ const CreateRecipeClient = () => {
               type="url"
               value={link}
               onChange={(e) => setLink(e.target.value)}
-              required
+              placeholder="https://example.com/recipe (optional)"
               className="mt-1 block w-full"
             />
           </div>
