@@ -216,21 +216,27 @@ export const mealPlans = createTable(
   })
 );
 
-// Planned meals table for individual meal assignments
-export const plannedMeals = createTable(
-  "planned_meals",
-  {
+function scheduledMealBaseColumns() {
+  return {
     id: serial("id").primaryKey(),
     userId: varchar("userId", { length: 256 }).notNull(),
     recipeId: integer("recipeId")
       .references(() => recipes.id, { onDelete: "cascade" })
       .notNull(),
-    mealPlanId: integer("mealPlanId").references(() => mealPlans.id, {
-      onDelete: "cascade",
-    }),
     date: date("date").notNull(),
     mealType: varchar("mealType", { length: 20 }).notNull(),
     createdAt: timestamp("createdAt").defaultNow().notNull(),
+  };
+}
+
+// Planned meals table for individual meal assignments
+export const plannedMeals = createTable(
+  "planned_meals",
+  {
+    ...scheduledMealBaseColumns(),
+    mealPlanId: integer("mealPlanId").references(() => mealPlans.id, {
+      onDelete: "cascade",
+    }),
   },
   (table) => ({
     userIdIdx: index("planned_meals_user_id_idx").on(table.userId),
@@ -259,14 +265,7 @@ export const plannedMeals = createTable(
 export const currentWeekMeals = createTable(
   "current_week_meals",
   {
-    id: serial("id").primaryKey(),
-    userId: varchar("userId", { length: 256 }).notNull(),
-    recipeId: integer("recipeId")
-      .references(() => recipes.id, { onDelete: "cascade" })
-      .notNull(),
-    date: date("date").notNull(),
-    mealType: varchar("mealType", { length: 20 }).notNull(),
-    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    ...scheduledMealBaseColumns(),
     addedToShoppingList: boolean("addedToShoppingList")
       .default(false)
       .notNull(),

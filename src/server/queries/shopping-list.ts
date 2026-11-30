@@ -21,6 +21,36 @@ import type {
 // Helper Functions
 // ============================================================================
 
+type PlannedMealRow = {
+  recipeId: number;
+  recipeName: string;
+  ingredients: string | null;
+};
+
+function buildRecipeIngredientList(plannedMeals: PlannedMealRow[]) {
+  return plannedMeals.map((meal) => ({
+    recipeId: meal.recipeId,
+    recipeName: meal.recipeName,
+    ingredients: meal.ingredients
+      ? meal.ingredients.split("\n").filter((line) => line.trim())
+      : [],
+  }));
+}
+
+type DbShoppingRow = {
+  id: number;
+  userId: string;
+  name: string;
+  ingredientName: string | null;
+  quantity: number | null;
+  unit: string | null;
+  recipeName: string | null;
+  checked: boolean;
+  recipeId: number | null;
+  fromMealPlan: boolean;
+  createdAt: Date;
+};
+
 // Standard column selection for shopping items
 const shoppingItemColumns = {
   id:             shoppingItems.id,
@@ -37,21 +67,7 @@ const shoppingItemColumns = {
 } as const;
 
 // Convert database shopping item to API ShoppingItem type
-function convertDbItemToShoppingItem(
-  item: {
-    id: number;
-    userId: string;
-    name: string;
-    ingredientName: string | null;
-    quantity: number | null;
-    unit: string | null;
-    recipeName: string | null;
-    checked: boolean;
-    recipeId: number | null;
-    fromMealPlan: boolean;
-    createdAt: Date;
-  }
-): ShoppingItem {
+function convertDbItemToShoppingItem(item: DbShoppingRow): ShoppingItem {
   return {
     id:             item.id,
     userId:         item.userId,
@@ -68,21 +84,7 @@ function convertDbItemToShoppingItem(
 }
 
 // Convert array of database shopping items to API ShoppingItem[] type
-function convertDbItemsToShoppingItems(
-  items: Array<{
-    id: number;
-    userId: string;
-    name: string;
-    ingredientName: string | null;
-    quantity: number | null;
-    unit: string | null;
-    recipeName: string | null;
-    checked: boolean;
-    recipeId: number | null;
-    fromMealPlan: boolean;
-    createdAt: Date;
-  }>
-): ShoppingItem[] {
+function convertDbItemsToShoppingItems(items: DbShoppingRow[]): ShoppingItem[] {
   return items.map(convertDbItemToShoppingItem);
 }
 
@@ -383,15 +385,7 @@ export async function generateShoppingListFromWeek(
       return [];
     }
 
-    // Transform to the format expected by the ingredient parser
-    // recipeName is duck-typed onto each ParsedIngredient alongside recipeId
-    const recipeIngredients = plannedMeals.map((meal) => ({
-      recipeId: meal.recipeId,
-      recipeName: meal.recipeName,
-      ingredients: meal.ingredients
-        ? meal.ingredients.split("\n").filter((line) => line.trim())
-        : [],
-    }));
+    const recipeIngredients = buildRecipeIngredientList(plannedMeals);
 
     // Generate and consolidate shopping list
     // We use the enhanced generator so recipeName is tracked per ingredient
@@ -515,14 +509,7 @@ export async function generateEnhancedShoppingListFromWeek(
     // Get existing shopping list items only if we have planned meals
     const existingItems = await getShoppingItems(userId);
 
-    // Transform to the format expected by the enhanced ingredient parser
-    const recipeIngredients = plannedMeals.map((meal) => ({
-      recipeId: meal.recipeId,
-      recipeName: meal.recipeName,
-      ingredients: meal.ingredients
-        ? meal.ingredients.split("\n").filter((line) => line.trim())
-        : [],
-    }));
+    const recipeIngredients = buildRecipeIngredientList(plannedMeals);
 
     // Generate enhanced shopping list with source tracking
     const enhancedIngredients =

@@ -48,6 +48,17 @@ export function useDragAndDrop(weekStart: Date) {
     void queryClient.invalidateQueries({ queryKey: currentWeekQueryKey });
   }, [queryClient, currentWeekQueryKey]);
 
+  const handleOptimisticError = useCallback(
+    (context: { previousMeals: WeeklyMealPlan | undefined } | undefined) => {
+      if (context?.previousMeals) {
+        queryClient.setQueryData(currentWeekQueryKey, context.previousMeals);
+      } else {
+        rollbackOptimisticUpdate();
+      }
+    },
+    [queryClient, currentWeekQueryKey, rollbackOptimisticUpdate]
+  );
+
   // Add meal mutation with optimistic updates
   const addMealMutation = useMutation({
     mutationFn: ({
@@ -98,13 +109,7 @@ export function useDragAndDrop(weekStart: Date) {
       return { previousMeals };
     },
     onError: (error, variables, context) => {
-      // Rollback on error
-      if (context?.previousMeals) {
-        queryClient.setQueryData(currentWeekQueryKey, context.previousMeals);
-      } else {
-        rollbackOptimisticUpdate();
-      }
-
+      handleOptimisticError(context);
       logger.error(
         "Failed to add meal to plan",
         error instanceof Error ? error : new Error(String(error)),
@@ -159,12 +164,7 @@ export function useDragAndDrop(weekStart: Date) {
       return { previousMeals };
     },
     onError: (error, variables, context) => {
-      if (context?.previousMeals) {
-        queryClient.setQueryData(currentWeekQueryKey, context.previousMeals);
-      } else {
-        rollbackOptimisticUpdate();
-      }
-
+      handleOptimisticError(context);
       logger.error(
         "Failed to remove meal from plan",
         error instanceof Error ? error : new Error(String(error)),
@@ -242,7 +242,7 @@ export function useDragAndDrop(weekStart: Date) {
               [newMealType]: { ...mealToMove, date: newDate, mealType: newMealType },
             };
           }
-          
+
           return newMeals;
         });
       }
@@ -250,12 +250,7 @@ export function useDragAndDrop(weekStart: Date) {
       return { previousMeals };
     },
     onError: (error, variables, context) => {
-      if (context?.previousMeals) {
-        queryClient.setQueryData(currentWeekQueryKey, context.previousMeals);
-      } else {
-        rollbackOptimisticUpdate();
-      }
-
+      handleOptimisticError(context);
       logger.error(
         "Failed to move meal",
         error instanceof Error ? error : new Error(String(error)),

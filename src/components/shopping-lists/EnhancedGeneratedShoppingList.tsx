@@ -119,20 +119,6 @@ const EnhancedGeneratedShoppingList = memo(
       });
     }, []);
 
-    const handleQuantityChange = useCallback((id: string, quantity: number) => {
-      setProcessedIngredients((prev) => {
-        const newMap = new Map(prev);
-        const ingredient = newMap.get(id);
-        if (ingredient) {
-          newMap.set(id, {
-            ...ingredient,
-            editedQuantity: quantity,
-          });
-        }
-        return newMap;
-      });
-    }, []);
-
     const handleSelectAll = useCallback(() => {
       const allSelected = selectedCount === ingredients.length;
       setProcessedIngredients((prev) => {
@@ -262,7 +248,6 @@ const EnhancedGeneratedShoppingList = memo(
                         ingredient={ingredient}
                         isSelected={processed.isSelected}
                         onToggle={() => handleToggleSelection(ingredient.id)}
-                        onQuantityChange={handleQuantityChange}
                         isDisabled={isAddingToList}
                       />
                     );
@@ -368,7 +353,6 @@ interface IngredientCardProps {
   ingredient: EnhancedParsedIngredient;
   isSelected: boolean;
   onToggle: () => void;
-  onQuantityChange: (id: string, quantity: number) => void;
   isDisabled: boolean;
 }
 
@@ -376,7 +360,6 @@ function IngredientCard({
   ingredient,
   isSelected,
   onToggle,
-  onQuantityChange: _onQuantityChange,
   isDisabled: _isDisabled,
 }: IngredientCardProps) {
   // Get primary duplicate for display

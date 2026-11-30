@@ -1,10 +1,29 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { PaginatedRecipes, Recipe } from "~/types";
 import { toggleFavorite as toggleFavoriteApi } from "~/utils/recipeService";
 import { recipesKey, recipeKey } from "~/utils/query-keys";
 
 type FavoriteToggleInput = Pick<Recipe, "id" | "favorite">;
+
+function updateRecipeListCache(
+  queryClient: QueryClient,
+  recipeId: number,
+  favoriteState: boolean
+) {
+  queryClient.setQueriesData<PaginatedRecipes>(
+    { queryKey: recipesKey() },
+    (old) => {
+      if (!old?.recipes) return old;
+      return {
+        ...old,
+        recipes: old.recipes.map((r) =>
+          r.id === recipeId ? { ...r, favorite: favoriteState } : r
+        ),
+      };
+    }
+  );
+}
 
 export function useFavoriteToggle() {
   const queryClient = useQueryClient();
@@ -23,18 +42,7 @@ export function useFavoriteToggle() {
       const newFavoriteState = !recipe.favorite;
 
       // Update recipes list if it exists - only update the specific recipe
-      queryClient.setQueriesData<PaginatedRecipes>(
-        { queryKey: recipesKey() },
-        (old) => {
-          if (!old?.recipes) return old;
-          return {
-            ...old,
-            recipes: old.recipes.map((r) =>
-              r.id === recipe.id ? { ...r, favorite: newFavoriteState } : r
-            ),
-          };
-        }
-      );
+      updateRecipeListCache(queryClient, recipe.id, newFavoriteState);
 
       // Update individual recipe if it exists (dynamic query key)
       const previousRecipe = queryClient.getQueryData<Recipe>(recipeKey(recipe.id));
@@ -52,18 +60,7 @@ export function useFavoriteToggle() {
       const oldFavoriteState =
         optimisticContext?.previousRecipe?.favorite ?? recipe.favorite;
 
-      queryClient.setQueriesData<PaginatedRecipes>(
-        { queryKey: recipesKey() },
-        (old) => {
-          if (!old?.recipes) return old;
-          return {
-            ...old,
-            recipes: old.recipes.map((r) =>
-              r.id === recipe.id ? { ...r, favorite: oldFavoriteState } : r
-            ),
-          };
-        }
-      );
+      updateRecipeListCache(queryClient, recipe.id, oldFavoriteState);
 
       queryClient.setQueryData<Recipe>(recipeKey(recipe.id), (old) => {
         if (!old) return old;

@@ -1,0 +1,4 @@
+{
+  "$schema": "https://fallow.tools/schema/config.json",
+  "entry": ["public/sw.js"]
+}

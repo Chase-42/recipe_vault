@@ -190,38 +190,6 @@ function consolidateIngredients(
   );
 }
 
-// Generate shopping list from meal plan ingredients
-export function generateShoppingListFromIngredients(
-  recipeIngredients: Array<{ recipeId: number; ingredients: string[] }>
-): ParsedIngredient[] {
-  try {
-    const allIngredients: ParsedIngredient[] = [];
-
-    // Parse all ingredients from all recipes
-    for (const { recipeId, ingredients } of recipeIngredients) {
-      const parsed = parseIngredients(ingredients).map((ingredient) => ({
-        ...ingredient,
-        recipeId, // Track which recipe this came from
-      }));
-      allIngredients.push(...parsed);
-    }
-
-    // Consolidate similar ingredients
-    return consolidateIngredients(allIngredients);
-  } catch (error) {
-    logger.error(
-      "Failed to generate shopping list from ingredients",
-      error instanceof Error ? error : new Error(String(error)),
-      {
-        component: "IngredientParser",
-        action: "generateShoppingListFromIngredients",
-        recipeCount: recipeIngredients.length,
-      }
-    );
-    throw error;
-  }
-}
-
 // Generate enhanced shopping list from meal plan ingredients with recipe source tracking
 export function generateEnhancedShoppingListFromIngredients(
   recipeIngredients: Array<{
