@@ -35,6 +35,133 @@ interface RecipeCardProps {
 
 const IMAGE_STYLE = { transform: "translateZ(0)", willChange: "transform" } as const;
 
+// ─── Search match helpers ─────────────────────────────────────────────────────
+
+function indicesEqual(
+  a: Array<[number, number]> | undefined,
+  b: Array<[number, number]> | undefined
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every((pair, j) => pair[0] === b[j]?.[0] && pair[1] === b[j]?.[1]);
+}
+
+function highlightText(
+  text: string,
+  matches: Array<[number, number]> | undefined,
+  searchTerm: string
+): React.ReactNode {
+  if (!matches || !searchTerm) return text;
+
+  const result = [];
+  let lastIndex = 0;
+
+  for (const [start, end] of matches) {
+    if (start > lastIndex) {
+      result.push(text.slice(lastIndex, start));
+    }
+    result.push(
+      <span key={start} className="bg-yellow-500/30">
+        {text.slice(start, end + 1)}
+      </span>
+    );
+    lastIndex = end + 1;
+  }
+
+  if (lastIndex < text.length) {
+    result.push(text.slice(lastIndex));
+  }
+
+  return result;
+}
+
+// ─── Favorite button ─────────────────────────────────────────────────────────
+
+function RecipeFavoriteButton({ favorite, onToggle }: { favorite: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      className={cn(
+        "recipe-card-favorite absolute right-0 top-0 z-20 p-2 transition-opacity duration-150",
+        favorite && "is-favorite"
+      )}
+      aria-label={favorite ? "Unfavorite" : "Favorite"}
+    >
+      <IconHeart
+        size={24}
+        className={cn(
+          "transition-colors duration-150",
+          favorite ? "text-[hsl(var(--recipe-red))]" : "text-white"
+        )}
+        strokeWidth={2}
+        fill={favorite ? "currentColor" : "none"}
+      />
+    </button>
+  );
+}
+
+// ─── Prefetch hook ────────────────────────────────────────────────────────────
+
+function usePrefetch(recipeId: number, imageUrl: string) {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const cardRef = useRef<HTMLDivElement>(null);
+  const prefetchedRef = useRef(false);
+  const imagePreloadedRef = useRef(false);
+
+  const doPrefetch = useCallback(() => {
+    if (prefetchedRef.current) return;
+    prefetchedRef.current = true;
+
+    void router.prefetch(`/img/${recipeId}`);
+    void router.prefetch(`/edit/${recipeId}`);
+    void router.prefetch(`/print/${recipeId}`);
+
+    const cacheKey = recipeKey(recipeId);
+    if (!queryClient.getQueryData(cacheKey)) {
+      void queryClient.prefetchQuery({
+        queryKey: cacheKey,
+        queryFn: () => fetchRecipe(recipeId),
+        gcTime: 1000 * 60 * 30,
+      });
+    }
+  }, [recipeId, router, queryClient]);
+
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!card || prefetchedRef.current) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          doPrefetch();
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "200px" }
+    );
+
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [doPrefetch]);
+
+  const onPointerEnter = useCallback(() => {
+    doPrefetch();
+    if (imagePreloadedRef.current) return;
+    imagePreloadedRef.current = true;
+    const link = document.createElement("link");
+    link.rel = "preload";
+    link.as = "image";
+    link.href = imageUrl;
+    document.head.appendChild(link);
+  }, [doPrefetch, imageUrl]);
+
+  return { cardRef, onPointerEnter };
+}
+
+// ─── Main component ───────────────────────────────────────────────────────────
+
 function RecipeCard({
   recipe,
   searchMatches,
@@ -45,12 +172,9 @@ function RecipeCard({
   const [isImageLoaded, setIsImageLoaded] = useState(false);
   const [isNavigating, setIsNavigating] = useState(false);
   const router = useRouter();
-  const queryClient = useQueryClient();
-  const cardRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
-  const prefetchedRef = useRef(false);
-  const imagePreloadedRef = useRef(false);
   const { searchTerm } = useSearch();
+  const { cardRef, onPointerEnter } = usePrefetch(recipe.id, recipe.imageUrl);
 
   const handleNavigate = useCallback(
     (e: React.MouseEvent, href: string) => {
@@ -74,82 +198,6 @@ function RecipeCard({
       handleImageLoadComplete();
     }
   }, [handleImageLoadComplete]);
-
-  const doPrefetch = useCallback(() => {
-    if (prefetchedRef.current) return;
-    prefetchedRef.current = true;
-
-    void router.prefetch(`/img/${recipe.id}`);
-    void router.prefetch(`/edit/${recipe.id}`);
-    void router.prefetch(`/print/${recipe.id}`);
-
-    const cacheKey = recipeKey(recipe.id);
-    if (!queryClient.getQueryData(cacheKey)) {
-      void queryClient.prefetchQuery({
-        queryKey: cacheKey,
-        queryFn: () => fetchRecipe(recipe.id),
-        gcTime: 1000 * 60 * 30,
-      });
-    }
-  }, [recipe.id, router, queryClient]);
-
-  // Prefetch when card enters viewport
-  useEffect(() => {
-    const card = cardRef.current;
-    if (!card || prefetchedRef.current) return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) {
-          doPrefetch();
-          observer.disconnect();
-        }
-      },
-      { rootMargin: "200px" }
-    );
-
-    observer.observe(card);
-    return () => observer.disconnect();
-  }, [doPrefetch]);
-
-  const handlePointerEnter = useCallback(() => {
-    doPrefetch();
-    if (imagePreloadedRef.current) return;
-    imagePreloadedRef.current = true;
-    const link = document.createElement("link");
-    link.rel = "preload";
-    link.as = "image";
-    link.href = recipe.imageUrl;
-    document.head.appendChild(link);
-  }, [doPrefetch, recipe.imageUrl]);
-
-  const highlightMatches = useCallback(
-    (text: string, matches?: Array<[number, number]>) => {
-      if (!matches || !searchTerm) return text;
-
-      const result = [];
-      let lastIndex = 0;
-
-      for (const [start, end] of matches) {
-        if (start > lastIndex) {
-          result.push(text.slice(lastIndex, start));
-        }
-        result.push(
-          <span key={start} className="bg-yellow-500/30">
-            {text.slice(start, end + 1)}
-          </span>
-        );
-        lastIndex = end + 1;
-      }
-
-      if (lastIndex < text.length) {
-        result.push(text.slice(lastIndex));
-      }
-
-      return result;
-    },
-    [searchTerm]
-  );
 
   const nameMatches = useMemo(
     () => searchMatches?.find((m) => m.key === "name")?.indices,
@@ -181,7 +229,7 @@ function RecipeCard({
         "recipe-card group relative flex max-w-md flex-col items-center rounded-md p-4 text-white shadow-md overflow-hidden",
         isNavigating && "scale-[0.97] opacity-70"
       )}
-      onPointerEnter={handlePointerEnter}
+      onPointerEnter={onPointerEnter}
       onTouchStart={
         // empty handler enables CSS :hover on iOS Safari for non-link elements
         // eslint-disable-next-line @typescript-eslint/no-empty-function
@@ -205,32 +253,12 @@ function RecipeCard({
           strokeWidth="2"
         />
       </svg>
-      <button
-        type="button"
-        onClick={handleFavoriteToggle}
-        className={cn(
-          "recipe-card-favorite absolute right-0 top-0 z-20 p-2 transition-opacity duration-150",
-          recipe.favorite && "is-favorite"
-        )}
-        aria-label={recipe.favorite ? "Unfavorite" : "Favorite"}
-      >
-        <IconHeart
-          size={24}
-          className={cn(
-            "transition-colors duration-150",
-            recipe.favorite
-              ? "text-[hsl(var(--recipe-red))]"
-              : "text-white"
-          )}
-          strokeWidth={2}
-          fill={recipe.favorite ? "currentColor" : "none"}
-        />
-      </button>
+      <RecipeFavoriteButton favorite={recipe.favorite} onToggle={handleFavoriteToggle} />
       <div className="relative z-10 w-full">
 
       <div className="flex w-full flex-col items-center">
         <h2 className="mb-2 break-words text-center text-lg font-semibold">
-          {highlightMatches(recipe.name, nameMatches)}
+          {highlightText(recipe.name, nameMatches, searchTerm)}
         </h2>
         {(recipe.categories ?? recipe.tags) && (
           <div className="mb-2 flex flex-wrap gap-2">
@@ -347,31 +375,17 @@ function RecipeCard({
   );
 }
 
+// ─── Memo comparator ──────────────────────────────────────────────────────────
+
 function searchMatchesEqual(
   a: RecipeSearchMatch[] | undefined,
   b: RecipeSearchMatch[] | undefined
 ): boolean {
   if (a === b) return true;
-  if (!a || !b) return false;
-  if (a.length !== b.length) return false;
-
-  for (let i = 0; i < a.length; i++) {
-    if (a[i]?.key !== b[i]?.key) return false;
-    const aIndices = a[i]?.indices;
-    const bIndices = b[i]?.indices;
-    if (aIndices?.length !== bIndices?.length) return false;
-    if (aIndices && bIndices) {
-      for (let j = 0; j < aIndices.length; j++) {
-        if (
-          aIndices[j]?.[0] !== bIndices[j]?.[0] ||
-          aIndices[j]?.[1] !== bIndices[j]?.[1]
-        ) {
-          return false;
-        }
-      }
-    }
-  }
-  return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every(
+    (match, i) => match.key === b[i]?.key && indicesEqual(match.indices, b[i]?.indices)
+  );
 }
 
 export default memo(RecipeCard, (prevProps, nextProps) => {
