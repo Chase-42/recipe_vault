@@ -11,6 +11,7 @@ import { detectDuplicates } from "~/utils/duplicateDetection";
 import type {
   ParsedIngredient,
   ProcessedIngredient,
+  EnhancedParsedIngredient,
   GenerateEnhancedShoppingListResponse,
   DuplicateAnalysis,
   DuplicateMatch,
@@ -486,6 +487,64 @@ export async function clearMealPlanItemsFromShoppingList(
 // Enhanced Operations with Duplicate Detection
 // ============================================================================
 
+function buildDuplicateAnalysis(
+  duplicateMap: Map<string, DuplicateMatch[]>,
+  enhancedIngredients: Array<{ id: string; duplicateMatches: DuplicateMatch[] }>
+): DuplicateAnalysis {
+  return {
+    totalDuplicates: duplicateMap.size,
+    highConfidenceMatches: Array.from(duplicateMap.values()).reduce(
+      (count, matches) => {
+        return (
+          count +
+          matches.filter((match) => match.matchConfidence === "high").length
+        );
+      },
+      0
+    ),
+    suggestedActions: enhancedIngredients
+      .filter((ingredient) => ingredient.duplicateMatches.length > 0)
+      .map((ingredient) => {
+        const bestMatch = ingredient.duplicateMatches[0]; // First match is highest confidence
+        return {
+          ingredientId: ingredient.id,
+          action: bestMatch?.suggestedAction ?? "add_separate",
+          reason: bestMatch
+            ? `${bestMatch.matchConfidence} confidence match with "${bestMatch.existingItemName}"`
+            : "No clear match found",
+        };
+      }),
+  };
+}
+
+function safeDetectAndMapDuplicates(
+  enhancedIngredients: EnhancedParsedIngredient[],
+  existingItems: ShoppingItem[]
+): Map<string, DuplicateMatch[]> {
+  let duplicateMap: Map<string, DuplicateMatch[]>;
+  try {
+    // Skip duplicate detection if we have too many items to avoid performance issues
+    if (enhancedIngredients.length > 50 || existingItems.length > 200) {
+      duplicateMap = new Map();
+    } else {
+      duplicateMap = detectDuplicates(enhancedIngredients, existingItems);
+    }
+  } catch (error) {
+    // If duplicate detection fails, continue without it
+    logger.warn(
+      "Duplicate detection failed, continuing without duplicate analysis"
+    );
+    duplicateMap = new Map();
+  }
+
+  for (const ingredient of enhancedIngredients) {
+    const matches = duplicateMap.get(ingredient.id) ?? [];
+    ingredient.duplicateMatches = matches;
+  }
+
+  return duplicateMap;
+}
+
 export async function generateEnhancedShoppingListFromWeek(
   userId: string,
   weekStart: Date
@@ -515,54 +574,8 @@ export async function generateEnhancedShoppingListFromWeek(
     const enhancedIngredients =
       generateEnhancedShoppingListFromIngredients(recipeIngredients);
 
-    // Detect duplicates between new ingredients and existing items (with timeout protection)
-    let duplicateMap: Map<string, DuplicateMatch[]>;
-    try {
-      // Skip duplicate detection if we have too many items to avoid performance issues
-      if (enhancedIngredients.length > 50 || existingItems.length > 200) {
-        duplicateMap = new Map();
-      } else {
-        duplicateMap = detectDuplicates(enhancedIngredients, existingItems);
-      }
-    } catch (error) {
-      // If duplicate detection fails, continue without it
-      logger.warn(
-        "Duplicate detection failed, continuing without duplicate analysis"
-      );
-      duplicateMap = new Map();
-    }
-
-    // Add duplicate matches to enhanced ingredients
-    for (const ingredient of enhancedIngredients) {
-      const matches = duplicateMap.get(ingredient.id) ?? [];
-      ingredient.duplicateMatches = matches;
-    }
-
-    // Generate duplicate analysis
-    const duplicateAnalysis: DuplicateAnalysis = {
-      totalDuplicates: duplicateMap.size,
-      highConfidenceMatches: Array.from(duplicateMap.values()).reduce(
-        (count, matches) => {
-          return (
-            count +
-            matches.filter((match) => match.matchConfidence === "high").length
-          );
-        },
-        0
-      ),
-      suggestedActions: enhancedIngredients
-        .filter((ingredient) => ingredient.duplicateMatches.length > 0)
-        .map((ingredient) => {
-          const bestMatch = ingredient.duplicateMatches[0]; // First match is highest confidence
-          return {
-            ingredientId: ingredient.id,
-            action: bestMatch?.suggestedAction ?? "add_separate",
-            reason: bestMatch
-              ? `${bestMatch.matchConfidence} confidence match with "${bestMatch.existingItemName}"`
-              : "No clear match found",
-          };
-        }),
-    };
+    const duplicateMap = safeDetectAndMapDuplicates(enhancedIngredients, existingItems);
+    const duplicateAnalysis = buildDuplicateAnalysis(duplicateMap, enhancedIngredients);
 
     return {
       ingredients: enhancedIngredients,
@@ -587,6 +600,154 @@ export async function generateEnhancedShoppingListFromWeek(
   }
 }
 
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+function computeCombinedItem(
+  existingItem: DbShoppingRow,
+  ingredient: ProcessedIngredientWithActions
+): { name: string; quantity: number } | null {
+  const sameUnit =
+    existingItem.unit != null &&
+    existingItem.unit === ingredient.unit;
+
+  if (!sameUnit) return null;
+
+  const newQty =
+    (existingItem.quantity ?? 0) +
+    (ingredient.editedQuantity ?? ingredient.quantity ?? 0);
+
+  return {
+    name: formatIngredientDisplay({
+      name: existingItem.ingredientName ?? existingItem.name,
+      quantity: newQty,
+      unit: existingItem.unit ?? undefined,
+    }),
+    quantity: newQty,
+  };
+}
+
+async function combineOneIngredient(
+  tx: Tx,
+  userId: string,
+  ingredient: ProcessedIngredientWithActions,
+  existingItem: DbShoppingRow
+): Promise<ShoppingItem | null> {
+  const combined = computeCombinedItem(existingItem, ingredient);
+  if (!combined) return null;
+
+  const [updatedItem] = await tx
+    .update(shoppingItems)
+    .set({
+      name:     combined.name,
+      quantity: combined.quantity,
+      fromMealPlan: true,
+    })
+    .where(
+      and(
+        eq(shoppingItems.id, existingItem.id),
+        eq(shoppingItems.userId, userId)
+      )
+    )
+    .returning(shoppingItemColumns);
+
+  return updatedItem ? convertDbItemToShoppingItem(updatedItem) : null;
+}
+
+async function applyCombineActions(
+  tx: Tx,
+  userId: string,
+  toCombine: ProcessedIngredientWithActions[],
+  toAdd: ProcessedIngredientWithActions[]
+): Promise<ShoppingItem[]> {
+  if (toCombine.length === 0) return [];
+
+  const existingItemIds = toCombine
+    .map((ing) => ing.duplicateAction?.existingItemId)
+    .filter((id): id is number => id != null);
+
+  if (existingItemIds.length === 0) return [];
+
+  const existingItems = await tx
+    .select(shoppingItemColumns)
+    .from(shoppingItems)
+    .where(
+      and(
+        inArray(shoppingItems.id, existingItemIds),
+        eq(shoppingItems.userId, userId)
+      )
+    );
+
+  const updatedItems: ShoppingItem[] = [];
+
+  for (const ingredient of toCombine) {
+    const existingItem = existingItems.find(
+      (item) => item.id === ingredient.duplicateAction?.existingItemId
+    );
+
+    if (!existingItem) {
+      toAdd.push(ingredient);
+      continue;
+    }
+
+    try {
+      const updatedItem = await combineOneIngredient(tx, userId, ingredient, existingItem);
+      if (updatedItem) {
+        updatedItems.push(updatedItem);
+      } else {
+        // null means incompatible units — add as separate item
+        toAdd.push(ingredient);
+      }
+    } catch (error) {
+      logger.error(
+        "Failed to combine with existing item, will add as new item",
+        error instanceof Error ? error : new Error(String(error)),
+        {
+          component: "ShoppingListQueries",
+          action: "addProcessedIngredientsToShoppingList",
+          userId,
+          existingItemId: existingItem.id,
+        }
+      );
+      toAdd.push(ingredient);
+    }
+  }
+
+  return updatedItems;
+}
+
+async function applyProcessedIngredients(
+  tx: Tx,
+  userId: string,
+  toCombine: ProcessedIngredientWithActions[],
+  toAdd: ProcessedIngredientWithActions[]
+): Promise<{ addedItems: ShoppingItem[]; updatedItems: ShoppingItem[] }> {
+  const updatedItems = await applyCombineActions(tx, userId, toCombine, toAdd);
+  const addedItems: ShoppingItem[] = [];
+
+  if (toAdd.length > 0) {
+    const itemsToInsert = toAdd.map((ingredient) => ({
+      userId,
+      name:           ingredient.displayName,
+      ingredientName: ingredient.name,
+      quantity:       ingredient.editedQuantity ?? ingredient.quantity,
+      unit:           ingredient.unit,
+      recipeName:     ingredient.sourceRecipes[0]?.recipeName,
+      recipeId:       ingredient.sourceRecipes[0]?.recipeId,
+      checked:        false,
+      fromMealPlan:   true,
+    }));
+
+    const insertedItems = await tx
+      .insert(shoppingItems)
+      .values(itemsToInsert)
+      .returning(shoppingItemColumns);
+
+    addedItems.push(...insertedItems.map(convertDbItemToShoppingItem));
+  }
+
+  return { addedItems, updatedItems };
+}
+
 export async function addProcessedIngredientsToShoppingList(
   userId: string,
   ingredients: ProcessedIngredient[]
@@ -595,123 +756,8 @@ export async function addProcessedIngredientsToShoppingList(
   updatedItems: ShoppingItem[];
 }> {
   try {
-    // Wrap entire operation in transaction to ensure atomicity
-    return await db.transaction(async (tx) => {
-      const addedItems: ShoppingItem[] = [];
-      const updatedItems: ShoppingItem[] = [];
-
-      const { toCombine, toAdd } = categorizeBatch(buildProcessedBatch(ingredients));
-
-      // Batch update existing items for combine actions
-      if (toCombine.length > 0) {
-        const existingItemIds = toCombine
-          .map((ing) => ing.duplicateAction?.existingItemId)
-          .filter((id): id is number => id != null);
-
-        if (existingItemIds.length > 0) {
-          const existingItems = await tx
-            .select(shoppingItemColumns)
-            .from(shoppingItems)
-            .where(
-              and(
-                inArray(shoppingItems.id, existingItemIds),
-                eq(shoppingItems.userId, userId)
-              )
-            );
-
-          // Update each existing item
-          for (const ingredient of toCombine) {
-            const existingItem = existingItems.find(
-              (item) => item.id === ingredient.duplicateAction?.existingItemId
-            );
-
-            if (existingItem) {
-              try {
-                const sameUnit =
-                  existingItem.unit != null &&
-                  ingredient.unit != null &&
-                  existingItem.unit === ingredient.unit;
-
-                if (!sameUnit) {
-                  // Incompatible units — add as a separate item rather than
-                  // mangling both display strings together
-                  toAdd.push(ingredient);
-                  continue;
-                }
-
-                const newQty =
-                  (existingItem.quantity ?? 0) +
-                  (ingredient.editedQuantity ?? ingredient.quantity ?? 0);
-                const combinedName = formatIngredientDisplay({
-                  name: existingItem.ingredientName ?? existingItem.name,
-                  quantity: newQty,
-                  unit: existingItem.unit ?? undefined,
-                });
-
-                const [updatedItem] = await tx
-                  .update(shoppingItems)
-                  .set({
-                    name:     combinedName,
-                    quantity: newQty,
-                    fromMealPlan: true,
-                  })
-                  .where(
-                    and(
-                      eq(shoppingItems.id, existingItem.id),
-                      eq(shoppingItems.userId, userId)
-                    )
-                  )
-                  .returning(shoppingItemColumns);
-
-                if (updatedItem) {
-                  updatedItems.push(convertDbItemToShoppingItem(updatedItem));
-                }
-              } catch (error) {
-                logger.error(
-                  "Failed to combine with existing item, will add as new item",
-                  error instanceof Error ? error : new Error(String(error)),
-                  {
-                    component: "ShoppingListQueries",
-                    action: "addProcessedIngredientsToShoppingList",
-                    userId,
-                    existingItemId: existingItem.id,
-                  }
-                );
-                // Add to toAdd list instead
-                toAdd.push(ingredient);
-              }
-            } else {
-              // Existing item not found, add as new
-              toAdd.push(ingredient);
-            }
-          }
-        }
-      }
-
-      // Batch add new items
-      if (toAdd.length > 0) {
-        const itemsToInsert = toAdd.map((ingredient) => ({
-          userId,
-          name:           ingredient.displayName,
-          ingredientName: ingredient.name,
-          quantity:       ingredient.editedQuantity ?? ingredient.quantity,
-          unit:           ingredient.unit,
-          recipeName:     ingredient.sourceRecipes[0]?.recipeName,
-          recipeId:       ingredient.sourceRecipes[0]?.recipeId,
-          checked:        false,
-          fromMealPlan:   true,
-        }));
-
-        const insertedItems = await tx
-          .insert(shoppingItems)
-          .values(itemsToInsert)
-          .returning(shoppingItemColumns);
-
-        addedItems.push(...insertedItems.map(convertDbItemToShoppingItem));
-      }
-
-      return { addedItems, updatedItems };
-    });
+    const { toCombine, toAdd } = categorizeBatch(buildProcessedBatch(ingredients));
+    return await db.transaction((tx) => applyProcessedIngredients(tx, userId, toCombine, toAdd));
   } catch (error) {
     logger.error(
       "Failed to add processed ingredients to shopping list",
