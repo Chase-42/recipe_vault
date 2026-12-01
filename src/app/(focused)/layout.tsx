@@ -1,7 +1,3 @@
-interface FocusedLayoutProps {
-  children: React.ReactNode;
-}
-
-export default function FocusedLayout({ children }: FocusedLayoutProps) {
+export default function FocusedLayout({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
